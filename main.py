@@ -17,6 +17,7 @@ from ivDataProcessUtils import IVDataProcessUtils, cacu_3fig
 
 import sys
 import new_function as nf
+import final_eval
 import os
 import numpy as np
 import CaculateHistogram as cacu
@@ -94,6 +95,17 @@ class MainWindow(QMainWindow):
         self.ui.btn_numpy_merge.setToolTip("合并同格式 NumPy 数据文件")
         self.ui.verticalLayout_8.addWidget(self.ui.btn_numpy_merge)
         self.ui.btn_numpy_merge.clicked.connect(self.open_numpy_merge)
+        # 最终分类评估：对“每个 npz 为一类”的文件夹计算 CH / Silhouette / DB 及对照
+        self.ui.final_eval_button = QPushButton("Final_eval", self.ui.widgets)
+        self.ui.final_eval_button.setObjectName("final_eval_button")
+        self.ui.final_eval_button.setMinimumSize(0, 30)
+        self.ui.final_eval_button.setCursor(Qt.PointingHandCursor)
+        self.ui.final_eval_button.setStyleSheet(self.ui.pushButton.styleSheet())
+        self.ui.final_eval_button.setToolTip(
+            "选择一个文件夹，其中每个 .npz 是最终的一类（文件名即类名），\n"
+            "按当前预处理/降维设置计算 CH、Silhouette、DB，并与合并、拆分、随机标签及其他算法对比")
+        self.ui.gridLayout_2.addWidget(self.ui.final_eval_button, 8, 5, 1, 1)
+        self.ui.final_eval_button.clicked.connect(self.final_eval)
         global widgets
         widgets = self.ui
 
@@ -1984,6 +1996,37 @@ class MainWindow(QMainWindow):
 
             self.ui.progressBar.setValue(100)
             cacu.signal_window('no data!  please input it!')
+
+    def final_eval(self):
+        folder = QFileDialog.getExistingDirectory(self, "选择最终分类文件夹（每个 .npz 为一类）")
+        if not folder:
+            return
+        self.ui.progressBar.setValue(0)
+        plt.close('all')
+        try:
+            distance, conductance, length, labels, names = final_eval.load_class_folder(folder)
+            self.get_parameters()
+            (_, _, _, _, _, _, _, _, _, _, single_1d_his_bin, single_2d_his_bin, low_cut_length,
+             high_cut_length, low_cut_conductance, high_cut_conductance, _, _) = self.values
+            object_data = self.object_data_prepro(distance, conductance, length, low_cut_length,
+                                                  high_cut_length, single_1d_his_bin, low_cut_conductance,
+                                                  high_cut_conductance, single_2d_his_bin)
+            self.ui.progressBar.setValue(30)
+            object_data = np.asarray(self.object_data_dimension_reduction(object_data), dtype=float)
+            self.ui.progressBar.setValue(50)
+            rows, ari = final_eval.evaluate_partition(object_data, labels, names)
+            out_dir = os.path.join(folder, 'final_eval')
+            path = final_eval.save_report(out_dir, object_data, labels, names, rows, ari)
+        except Exception as exc:  # 显示给用户，而不是让界面崩溃
+            self.ui.progressBar.setValue(100)
+            cacu.signal_window(f'Final_eval failed: {exc}')
+            return
+        self.ui.label_png2.setPixmap(QtGui.QPixmap(path))
+        self.ui.label_png2.setScaledContents(False)
+        self.ui.progressBar.setValue(100)
+        best = rows[0]
+        cacu.signal_window(f'Final partition: CH={best[2]:.1f}, Silhouette={best[3]:.3f}, '
+                           f'DB={best[4]:.3f}\nResults saved to {out_dir}')
 
     def little_window_for_merge(self):
         if self.his_data is not None:
